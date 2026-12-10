@@ -1,0 +1,63 @@
+name: Qandle autopunch
+description: Clock in and out of Qandle on a schedule, skipping weekends, Qandle holidays, approved leave and listed dates.
+author: qandle-autopunch
+branding:
+  icon: clock
+  color: blue
+
+# Pass the email and password from your repo's secrets, never as plain text. Pin this action to a
+# full commit SHA (uses: <owner>/qandle-autopunch@<sha>), because it receives your password.
+inputs:
+  qandle_email:
+    description: Your Qandle login email. Pass secrets.QANDLE_EMAIL.
+    required: true
+  qandle_password:
+    description: Your Qandle password. Pass secrets.QANDLE_PASSWORD.
+    required: true
+  qandle_base_url:
+    description: Your company's Qandle address, e.g. https://<company>.qandle.com
+    required: true
+  action:
+    description: "Empty or auto: scheduled logic (window, holidays, leave). in / out: punch now, ignoring window and skip rules. status: read-only report."
+    required: false
+    default: ''
+  dry_run:
+    description: true = do everything except send the punch.
+    required: false
+    default: 'false'
+  paused:
+    description: true = scheduled runs skip every day.
+    required: false
+    default: 'false'
+  auto_in:
+    description: false = scheduled runs never clock in (you, or a phone shortcut, do it).
+    required: false
+    default: 'true'
+  auto_out:
+    description: false = scheduled runs never clock out.
+    required: false
+    default: 'true'
+  in_window:
+    description: Clock-in window in IST, HH:MM-HH:MM, ending by 13:00. Empty = 08:50-09:00. Schedule the cron about 15 minutes before it.
+    required: false
+    default: ''
+  out_window:
+    description: Clock-out window in IST, HH:MM-HH:MM, starting at 13:00 or later. Empty = 18:00-18:10.
+    required: false
+    default: ''
+  skip_dates_file:
+    description: Path, in your checkout, to a file of YYYY-MM-DD dates to skip. Needs actions/checkout first. Missing file = no extra dates.
+    required: false
+    default: skip-dates.txt
+  out_after:
+    description: "H:MM, e.g. 9:10 = clock out that long after your actual clock-in (instead of out_window). Schedule clock-out crons every 20 minutes over the evening."
+    required: false
+    default: ''
+  out_random_min:
+    description: With out_after, add a random 0..N minutes. Empty = 10.
+    required: false
+    default: ''
+
+runs:
+  using: node24
+  main: src/action.js

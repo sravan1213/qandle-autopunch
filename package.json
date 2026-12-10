@@ -1,0 +1,15 @@
+{
+  "name": "qandle-autopunch",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "status": "node --env-file=.env src/punch.js --action status",
+    "dry-run": "node --env-file=.env src/punch.js --dry-run --no-wait"
+  },
+  "description": "Clock in and out of Qandle on a schedule from GitHub Actions",
+  "license": "MIT"
+}
