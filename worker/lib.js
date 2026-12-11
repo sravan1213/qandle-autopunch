@@ -58,6 +58,36 @@ export function ntfySender(topic, fetchImpl = fetch) {
   };
 }
 
+// Telegram (free, reliable push on iPhone): TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets, set by
+// setup-telegram.sh. Messages go only to your own chat with your own bot.
+export function telegramSender(token, chatId, fetchImpl = fetch) {
+  const t = String(token ?? '').trim();
+  const c = String(chatId ?? '').trim();
+  if (!t || !c) return null;
+  return async (text, { priority } = {}) => {
+    const res = await fetchImpl(`https://api.telegram.org/bot${t}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: c, text: `${priority === 'high' ? '\u26a0\ufe0f ' : ''}Qandle: ${text}` }),
+    });
+    if (!res.ok) throw new Error(`Telegram answered HTTP ${res.status}`); // never echo the URL: it holds the token
+  };
+}
+
+// Every configured channel gets the message; it only counts as failed if all of them fail.
+export function notifier(env, fetchImpl = fetch) {
+  const senders = [
+    ntfySender(env.NTFY_TOPIC, fetchImpl),
+    telegramSender(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, fetchImpl),
+  ].filter(Boolean);
+  if (senders.length === 0) return null;
+  return async (text, opts) => {
+    const results = await Promise.allSettled(senders.map((send) => send(text, opts)));
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.length === senders.length) throw failed[0].reason;
+  };
+}
+
 // A broken setting (say, a changed password) fails every 5-minute run. Alert when a punch itself
 // failed, and otherwise only on a few runs: first and last clock-in run, first clock-out check, and
 // each hour on the hour. That's at most 9 alerts a day instead of 76.
@@ -70,7 +100,7 @@ export function shouldAlert(now, err) {
 }
 
 export async function scheduledRun(env, now, deps = {}) {
-  const notify = deps.notify ?? ntfySender(env.NTFY_TOPIC, deps.fetchImpl);
+  const notify = deps.notify ?? notifier(env, deps.fetchImpl);
   try {
     const cfg = workerConfig(env);
     await main(cfg, { now, rand: seededRand(daySeed(now, cfg.email)), ...deps, notify });

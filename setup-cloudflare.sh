@@ -107,8 +107,14 @@ echo "Saved. Nobody can read secrets back, you included; re-run this script to c
 
 # --- Notifications (optional) ------------------------------------------------------------------
 echo
-echo "Phone notifications: the free ntfy app tells you when you're clocked in or out, and if a punch fails."
-if yes_no "Set up notifications?"; then
+echo "Phone notifications (free): a message on every punch, and an alert if one fails."
+echo "  1) Telegram  - recommended; reliable alerts on iPhone and Android"
+echo "  2) ntfy app  - no account; on iPhone, alerts may only show when you open the app"
+echo "  3) None"
+NOTIFY=$(ask "Choose 1, 2 or 3" "1")
+if [[ $NOTIFY == 1 ]]; then
+  ./setup-telegram.sh || echo "Telegram setup didn't finish. Run ./setup-telegram.sh any time to add it."
+elif [[ $NOTIFY == 2 ]]; then
   TOPIC="qandle-$(rand_id 12)"
   printf '%s' "$TOPIC" | "${WRANGLER[@]}" secret put NTFY_TOPIC >/dev/null
   cat <<NOTE

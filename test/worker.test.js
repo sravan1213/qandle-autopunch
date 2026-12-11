@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seededRand, workerConfig, scheduledRun, daySeed, ntfyUrl, ntfySender, shouldAlert } from '../worker/lib.js';
+import { seededRand, workerConfig, scheduledRun, daySeed, ntfyUrl, ntfySender, shouldAlert, telegramSender, notifier } from '../worker/lib.js';
 import { istInstant } from '../src/schedule.js';
 
 const at = (hhmm) => istInstant('2026-12-02', hhmm); // a Wednesday
@@ -150,4 +150,38 @@ test('notify failures never stop a punch', async () => {
   await scheduledRun(env, at('09:05'), { client, wait, notify: async () => { throw new Error('ntfy down'); } });
   assert.equal(calls.punch, 1);
   assert.equal(st.now.clockedIn, true);
+});
+
+test('telegramSender: needs token and chat; posts JSON; high priority gets a warning sign', async () => {
+  assert.equal(telegramSender('', '1'), null);
+  assert.equal(telegramSender('123:abc', ''), null);
+  const calls = [];
+  const send = telegramSender('123:abc', '42', async (url, init) => { calls.push({ url, init }); return { ok: true }; });
+  await send('Clocked in at 08:54 IST.');
+  await send('Qandle punch failed: x', { priority: 'high' });
+  assert.equal(calls[0].url, 'https://api.telegram.org/bot123:abc/sendMessage');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { chat_id: '42', text: 'Qandle: Clocked in at 08:54 IST.' });
+  assert.match(JSON.parse(calls[1].init.body).text, /^⚠️ Qandle: Qandle punch failed/);
+  const bad = telegramSender('123:abc', '42', async () => ({ ok: false, status: 401 }));
+  await assert.rejects(bad('x'), (err) => /HTTP 401/.test(err.message) && !err.message.includes('123:abc'));
+});
+
+test('notifier: sends to every configured channel; fails only if all fail', async () => {
+  assert.equal(notifier({}), null);
+  const hits = [];
+  const both = { NTFY_TOPIC: 't', TELEGRAM_BOT_TOKEN: '1:a', TELEGRAM_CHAT_ID: '9' };
+  await notifier(both, async (url) => { hits.push(url); return { ok: true }; })('hi');
+  assert.equal(hits.length, 2);
+  await notifier(both, async (url) => ({ ok: url.includes('telegram') }))('hi'); // one works: fine
+  await assert.rejects(notifier(both, async () => ({ ok: false, status: 500 }))('hi'), /HTTP 500/);
+});
+
+test('scheduledRun uses Telegram from env secrets', async () => {
+  const st = { now: status(false) };
+  const { client, wait } = fake(st);
+  const posted = [];
+  const fetchImpl = async (url, init) => { posted.push({ url, body: init.body }); return { ok: true }; };
+  await scheduledRun({ ...env, TELEGRAM_BOT_TOKEN: '1:a', TELEGRAM_CHAT_ID: '9' }, at('09:05'), { client, wait, fetchImpl });
+  assert.equal(posted.length, 1);
+  assert.match(JSON.parse(posted[0].body).text, /^Qandle: Clocked in at/);
 });

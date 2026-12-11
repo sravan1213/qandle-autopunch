@@ -5,7 +5,7 @@ Clocks you in and out of [Qandle](https://www.qandle.com) automatically, on week
 - **Clock-in:** a random moment between 08:50 and 09:00 IST. You can turn it off and clock in yourself.
 - **Clock-out:** 9 h 10 min after your actual clock-in, plus a random 0–10 minutes.
 - **Skips:** weekends, Qandle holidays, your approved leave (half days included), and dates you list.
-- **Phone notifications (optional):** a free [ntfy](https://ntfy.sh) message when you're clocked in or out, or when something fails.
+- **Phone notifications (optional):** a free Telegram or [ntfy](https://ntfy.sh) message when you're clocked in or out, or when something fails.
 - **Never double-punches:** Qandle's punch button flips your state, so every run reads your state first and punches only when that moves you the right way.
 - **Free:** it uses 4 of the 5 schedules Cloudflare's free plan allows, and 76 short runs a day against a limit of 100,000.
 
@@ -19,13 +19,13 @@ Clocks you in and out of [Qandle](https://www.qandle.com) automatically, on week
 Paste this into Terminal (macOS/Linux) and answer the questions:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.3.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.4.0/install.sh | bash
 ```
 
 Prefer to read a script before running it? Download it first:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.3.0/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.4.0/install.sh -o install.sh
 ```
 
 Read it, then run it:
@@ -34,12 +34,12 @@ Read it, then run it:
 bash install.sh
 ```
 
-It downloads release v1.3.0 into `~/qandle-autopunch` (no git needed) and runs [`setup-cloudflare.sh`](setup-cloudflare.sh), which:
+It downloads release v1.4.0 into `~/qandle-autopunch` (no git needed) and runs [`setup-cloudflare.sh`](setup-cloudflare.sh), which:
 1. **Asks** for your Qandle address (like `https://yourcompany.qandle.com`), email and password (typed hidden), whether to clock in automatically, and how long to stay clocked in.
 2. **Checks your login** from your computer. This is read-only and shows today's state.
 3. **Logs in to Cloudflare** in your browser and deploys the Worker.
 4. **Saves** your address, email and password as encrypted Cloudflare secrets.
-5. **Offers phone notifications** through the free ntfy app.
+5. **Offers phone notifications** through Telegram or the free ntfy app.
 6. **Asks whether to start punching**, or to stay in test mode, where runs only log what they would do.
 
 To change your details later, run `~/qandle-autopunch/setup-cloudflare.sh`.
@@ -75,16 +75,26 @@ npx wrangler deploy
 **How the timing works:** the Worker wakes every 5 minutes, 08:50–09:05 and 17:00–22:55 IST, on weekdays. Each day it picks one random punch time, the same one on every run that day. Only the run within 4 minutes of that time punches. The others log "not yet", and a later run never punches twice because it reads Qandle first. Clock-ins up to about 13:30 are covered.
 
 ## Notifications
-The setup script offers this. It creates a random topic name, stores it as the `NTFY_TOPIC` secret, and asks you to subscribe to it in the free **ntfy** app ([iPhone](https://apps.apple.com/app/ntfy/id1625396347), [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy)).
+The setup script offers free phone notifications, or add them later from the `qandle-autopunch` folder.
 
 You get a message:
 - **On every punch:** "Clocked in at 08:54 IST." and "Clocked out at 18:07 IST."
 - **In test mode:** "Test mode: would clock in now".
-- **When something fails:** a failed or unconfirmed punch alerts at once, at high priority. A repeating problem, like a changed password, alerts on a few runs a day (at most 9) instead of every 5 minutes.
+- **When something fails:** a failed or unconfirmed punch alerts at once. A repeating problem, like a changed password, alerts on a few runs a day (at most 9) instead of every 5 minutes.
 
 The routine "not yet" checks stay silent. If you get no clock-in message by about 09:10 on a workday, check Qandle.
 
-**Privacy:** messages go through the public ntfy.sh server, and anyone who knows your topic name can read them. The name is long and random, and messages contain only punch times and errors, never your password. To change it, run the setup again. To use your own ntfy server, set `NTFY_TOPIC` to its full `https://` topic URL with `npx wrangler secret put NTFY_TOPIC`. To turn notifications off, run `npx wrangler secret delete NTFY_TOPIC`.
+**Telegram (recommended):** reliable alerts on iPhone and Android, and private to your own bot.
+
+```bash
+./setup-telegram.sh
+```
+
+It walks you through creating a bot with @BotFather, reads the bot token hidden, finds your chat ID automatically, stores both as Worker secrets, and sends a test message. To stop: `npx wrangler secret delete TELEGRAM_BOT_TOKEN`.
+
+**ntfy:** no account needed. Choose it in `setup-cloudflare.sh`, which creates a random topic (the `NTFY_TOPIC` secret) for the free ntfy app ([iPhone](https://apps.apple.com/app/ntfy/id1625396347), [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy)). On iPhone, alerts can fail to pop up and only appear when you open the app; Android is reliable. Messages go through the public ntfy.sh server, readable by anyone who knows your random topic name. To stop: `npx wrangler secret delete NTFY_TOPIC`.
+
+Messages contain only punch times and errors, never your password. If both are set up, both get every message.
 
 ## Updating
 Run the install command again with the new version number from the [releases page](https://github.com/sravan1213/qandle-autopunch/releases). Read the release notes first: this code receives your password. It keeps your `wrangler.toml` and secrets, and redeploys.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs or updates qandle-autopunch, then sets it up on a free Cloudflare Worker.
 #
-#   curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.3.0/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.4.0/install.sh | bash
 #
 # 1. Downloads release VERSION (below) into ~/qandle-autopunch (or $QANDLE_DIR). No git needed.
 # 2. First time: runs setup-cloudflare.sh, which asks for your Qandle details and deploys.
@@ -12,7 +12,7 @@ set -euo pipefail
 # script is read before anything runs, so no command can swallow the rest of it from stdin.
 main() {
 
-  VERSION="v1.3.0"
+  VERSION="v1.4.0"
   REPO="sravan1213/qandle-autopunch"
   DIR="${QANDLE_DIR:-$HOME/qandle-autopunch}"
 
