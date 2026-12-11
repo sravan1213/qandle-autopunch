@@ -22,6 +22,7 @@ say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 ask()  { local prompt=$1 default=${2:-} reply; read -r -p "$prompt${default:+ [$default]}: " reply; printf '%s' "${reply:-$default}"; }
 yes_no() { local reply; read -r -p "$1 [y/N]: " reply; [[ $reply =~ ^[Yy] ]]; }
+rand_id() { node -e 'process.stdout.write(require("crypto").randomBytes(+process.argv[1]).toString("hex"))' "$1"; }
 set_var() { # set_var NAME value  (in wrangler.toml's [vars])
   local name=$1 value=$2
   NAME="$name" VALUE="$value" node -e '
@@ -82,7 +83,7 @@ deploy() { # prints wrangler's output; creates the account's workers.dev subdoma
     local account token name
     account=$(grep -oE '/accounts/[0-9a-f]{32}/' <<<"$out" | head -1 | cut -d/ -f3)
     token=$("${WRANGLER[@]}" auth token 2>/dev/null | grep -E '^[A-Za-z0-9._-]{20,}$' | tail -1)
-    name="qandle-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 6)"
+    name="qandle-$(rand_id 3)"
     echo "Creating your account's workers.dev subdomain ($name), which Cloudflare requires for schedules."
     curl -fsS -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" \
       -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
@@ -104,6 +105,32 @@ printf '%s' "$PASSWORD" | "${WRANGLER[@]}" secret put QANDLE_PASSWORD >/dev/null
 unset PASSWORD
 echo "Saved. Nobody can read secrets back, you included; re-run this script to change them."
 
+# --- Notifications (optional) ------------------------------------------------------------------
+echo
+echo "Phone notifications: the free ntfy app tells you when you're clocked in or out, and if a punch fails."
+if yes_no "Set up notifications?"; then
+  TOPIC="qandle-$(rand_id 12)"
+  printf '%s' "$TOPIC" | "${WRANGLER[@]}" secret put NTFY_TOPIC >/dev/null
+  cat <<NOTE
+
+  1. Install "ntfy" from the App Store or Google Play (no account needed).
+  2. Tap + (Subscribe to topic) and enter this topic, server ntfy.sh:
+
+       $TOPIC
+
+  Keep it private: anyone who knows the topic name can read your notifications.
+  The messages contain only punch times and errors, never your password.
+NOTE
+  read -r -p "Press Enter once you've subscribed, to send a test notification..." _
+  if curl -fsS -H "Title: Qandle" -H "Tags: white_check_mark" \
+       -d "Notifications work. You'll hear from qandle-autopunch when you're clocked in or out, or if something fails." \
+       "https://ntfy.sh/$TOPIC" >/dev/null; then
+    echo "Sent. If it didn't arrive, check the topic name in the app."
+  else
+    echo "Couldn't reach ntfy.sh right now; the Worker will still try for real punches."
+  fi
+fi
+
 # --- 4. Start ----------------------------------------------------------------------------------
 echo
 if yes_no "Start punching for real now? (No = stay in test mode)"; then
@@ -120,5 +147,5 @@ cat <<'EOF'
 - Days off:         add dates to SKIP_DATES in wrangler.toml, then  npx wrangler deploy
 - Pause:            PAUSED = "true" in wrangler.toml, then  npx wrangler deploy
 - Remove it all:    npx wrangler delete
-Cloudflare doesn't email you when a run fails: check Qandle (or the logs) for the first few days.
+Without notifications, nothing tells you when a run fails: check Qandle (or the logs) for the first few days.
 EOF

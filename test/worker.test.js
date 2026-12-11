@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { seededRand, workerConfig, scheduledRun, daySeed } from '../worker/lib.js';
+import { seededRand, workerConfig, scheduledRun, daySeed, ntfyUrl, ntfySender, shouldAlert } from '../worker/lib.js';
 import { istInstant } from '../src/schedule.js';
 
 const at = (hhmm) => istInstant('2026-12-02', hhmm); // a Wednesday
@@ -69,4 +69,85 @@ test('PAUSED and SKIP_DATES stop the punch before logging in', async () => {
 
 test('daySeed differs for clock-in and clock-out on the same day', () => {
   assert.notEqual(daySeed(at('08:55'), 'e'), daySeed(at('18:00'), 'e'));
+});
+
+// --- notifications ---------------------------------------------------------------------------
+const recorder = () => { const sent = []; return { sent, notify: async (text, opts) => { sent.push({ text, ...opts }); } }; };
+
+test('ntfyUrl: topic name -> ntfy.sh URL, full https URL kept, blank = off', () => {
+  assert.equal(ntfyUrl('qandle-abc'), 'https://ntfy.sh/qandle-abc');
+  assert.equal(ntfyUrl('https://ntfy.example.com/t'), 'https://ntfy.example.com/t');
+  assert.equal(ntfyUrl(''), null);
+  assert.equal(ntfyUrl(undefined), null);
+  assert.equal(ntfySender(''), null);
+});
+
+test('ntfySender: POSTs the text with a title; a failed send throws', async () => {
+  const calls = [];
+  const ok = ntfySender('t1', async (url, init) => { calls.push({ url, init }); return { ok: true }; });
+  await ok('hello', { priority: 'high', tags: 'warning' });
+  assert.equal(calls[0].url, 'https://ntfy.sh/t1');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, 'hello');
+  assert.equal(calls[0].init.headers.Priority, 'high');
+  const bad = ntfySender('t1', async () => ({ ok: false, status: 429 }));
+  await assert.rejects(bad('x'), /HTTP 429/);
+});
+
+test('notify: one message per punch, none for "not yet" runs', async () => {
+  const st = { now: status(true, '08:52') };
+  const { client, wait } = fake(st);
+  const { sent, notify } = recorder();
+  for (let m = 17 * 60; m <= 22 * 60 + 55; m += 5) {
+    const hhmm = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    await scheduledRun(env, at(hhmm), { client, wait, notify });
+  }
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /^Clocked out at \d\d:\d\d IST\.$/);
+});
+
+test('notify: test mode says what it would do', async () => {
+  const st = { now: status(false) };
+  const { client, wait } = fake(st);
+  const { sent, notify } = recorder();
+  await scheduledRun({ ...env, DRY_RUN: 'true' }, at('09:05'), { client, wait, notify });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /^Test mode: would clock in now/);
+});
+
+test('notify: a failing punch alerts at once and still fails the run', async () => {
+  const st = { now: status(false) };
+  const { client, wait } = fake(st);
+  client.punch = async () => { throw new Error('HTTP 500'); };
+  const { sent, notify } = recorder();
+  await assert.rejects(scheduledRun(env, at('08:55'), { client, wait, notify }), /HTTP 500/); // 08:55 IST is not an alert slot
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /^Qandle punch failed: .*HTTP 500/);
+  assert.equal(sent[0].priority, 'high');
+});
+
+test('notify: a repeating error (bad password) alerts only on the alert slots', async () => {
+  const { client, wait } = fake({ now: status(false) });
+  client.login = async () => { throw new Error('wrong password'); };
+  const { sent, notify } = recorder();
+  const slots = ['08:50', '08:55', '09:00', '09:05'];
+  for (const hhmm of slots) await scheduledRun(env, at(hhmm), { client, wait, notify }).catch(() => {});
+  assert.equal(sent.length, 2); // 08:50 and 09:05 (03:20 and 03:35 UTC)
+});
+
+test('shouldAlert: punch attempts always; otherwise fixed UTC slots', () => {
+  const utc = (h, m) => new Date(Date.UTC(2026, 11, 2, h, m));
+  assert.equal(shouldAlert(utc(12, 25), { punchAttempt: true }), true);
+  assert.equal(shouldAlert(utc(12, 25), new Error('x')), false);
+  assert.equal(shouldAlert(utc(13, 0), new Error('x')), true);
+  assert.equal(shouldAlert(utc(3, 20), new Error('x')), true);
+  assert.equal(shouldAlert(utc(11, 30), new Error('x')), true);
+});
+
+test('notify failures never stop a punch', async () => {
+  const st = { now: status(false) };
+  const { calls, client, wait } = fake(st);
+  await scheduledRun(env, at('09:05'), { client, wait, notify: async () => { throw new Error('ntfy down'); } });
+  assert.equal(calls.punch, 1);
+  assert.equal(st.now.clockedIn, true);
 });

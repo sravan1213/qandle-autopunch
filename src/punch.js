@@ -48,7 +48,12 @@ function istDDMMYYYY(now) {
   return `${d}-${m}-${y}`;
 }
 
-async function punchIfNeeded(client, action, { dryRun }, wait = sleep) {
+// notify(text): optional phone notification (the Worker's ntfy). Never lets a notification failure
+// stop a punch.
+const quietly = (notify) => async (text) => { try { await notify?.(text); } catch (err) { log(`warning: notification failed: ${err.message}`); } };
+
+async function punchIfNeeded(client, action, { dryRun }, wait = sleep, notify) {
+  const tell = quietly(notify);
   const status = await client.getStatus();
   if (status.selfReport) throw new Error('Your Qandle uses start/end-time self reporting, not clock in/out. Not supported.');
   log(`Qandle status: ${describe(status)}`);
@@ -56,10 +61,18 @@ async function punchIfNeeded(client, action, { dryRun }, wait = sleep) {
   const decision = punchDecision(action, status);
   if (decision.error) throw new Error(decision.error);
   if (!decision.punch) return report(`Clock-${action}: nothing to do, ${decision.note}.`);
-  if (dryRun) return report(`Clock-${action}: dry run, would punch now.`);
+  if (dryRun) {
+    await tell(`Test mode: would clock ${action} now (${istClock(new Date())}).`);
+    return report(`Clock-${action}: dry run, would punch now.`);
+  }
 
   const payload = action === 'in' && status.needsShiftDate ? { shift_date: istDDMMYYYY(new Date()) } : undefined;
-  await client.punch(payload);
+  try {
+    await client.punch(payload);
+  } catch (err) {
+    err.punchAttempt = true; // the punch itself failed: always worth an alert
+    throw err;
+  }
 
   // Confirm from Qandle's side instead of trusting the punch response. Qandle can take a few
   // seconds to show the new state, so look a few times before calling it a failure.
@@ -68,10 +81,11 @@ async function punchIfNeeded(client, action, { dryRun }, wait = sleep) {
     await wait(VERIFY_DELAY_MS);
     after = await client.getStatus();
     if (after.clockedIn === (action === 'in')) {
+      await tell(`Clocked ${action} at ${istClock(new Date())}.`);
       return report(`Clock-${action}: done at ${istClock(new Date())} (${describe(after)}).`);
     }
   }
-  throw new Error(`Punched clock-${action}, but after ${(VERIFY_LOOKS * VERIFY_DELAY_MS) / 1000}s Qandle still says: ${describe(after)}. Check Qandle.`);
+  throw Object.assign(new Error(`Punched clock-${action}, but after ${(VERIFY_LOOKS * VERIFY_DELAY_MS) / 1000}s Qandle still says: ${describe(after)}. Check Qandle.`), { punchAttempt: true });
 }
 
 const VERIFY_LOOKS = 5;
@@ -90,7 +104,7 @@ const clockInOf = (status, now) => status.clockInTime ?? new Date(now.getTime() 
 
 // Clock-out OUT_AFTER after the real clock-in (plus random minutes). Runs every 20 minutes; only the
 // run that's within 25 minutes of the moment waits and punches, the rest report and stop.
-async function clockOutAfterHours(client, cfg, now, { wait = sleep, rand = Math.random } = {}) {
+async function clockOutAfterHours(client, cfg, now, { wait = sleep, rand = Math.random, notify } = {}) {
   const status = await client.getStatus();
   if (status.selfReport) throw new Error('Your Qandle uses start/end-time self reporting, not clock in/out. Not supported.');
   if (!status.clockedIn) return report('Clock-out: nothing to do, not clocked in.');
@@ -106,12 +120,12 @@ async function clockOutAfterHours(client, cfg, now, { wait = sleep, rand = Math.
     log(`Clocked in ${istClock(clockIn)}; waiting ${Math.round(plan.waitMs / 60000)} min, until ${istClock(plan.due)}.`);
     await wait(plan.waitMs);
   }
-  return punchIfNeeded(client, 'out', cfg, wait); // reads Qandle again: you may have clocked out meanwhile
+  return punchIfNeeded(client, 'out', cfg, wait, notify); // reads Qandle again: you may have clocked out meanwhile
 }
 
 // One run. cfg comes from readConfig(); deps lets tests swap the client, the clock, sleeping and randomness.
 export async function main(cfg, deps = {}) {
-  const { client = createClient({ baseUrl: cfg.baseUrl }), now = new Date(), wait = sleep, rand = Math.random } = deps;
+  const { client = createClient({ baseUrl: cfg.baseUrl }), now = new Date(), wait = sleep, rand = Math.random, notify } = deps;
   const today = toIST(now).dateStr;
 
   if (cfg.action === 'status') {
@@ -147,7 +161,7 @@ export async function main(cfg, deps = {}) {
   if (cfg.action) {
     await client.login(cfg.email, cfg.password);
     log(`Manual clock-${cfg.action}; window and skip rules not applied.`);
-    await punchIfNeeded(client, cfg.action, cfg, wait);
+    await punchIfNeeded(client, cfg.action, cfg, wait, notify);
     return;
   }
 
@@ -172,7 +186,7 @@ export async function main(cfg, deps = {}) {
   await client.login(cfg.email, cfg.password);
   const reason = skipReason({ now, action, skipDates, ...(await calendar(client)) });
   if (reason) return report(`Clock-${action} skipped ${today}: ${reason}.`);
-  if (afterHours) return clockOutAfterHours(client, cfg, now, { wait, rand });
+  if (afterHours) return clockOutAfterHours(client, cfg, now, { wait, rand, notify });
 
   const { target } = timing;
   const waitMs = target.getTime() - Date.now();
@@ -182,7 +196,7 @@ export async function main(cfg, deps = {}) {
     log(`Waiting ${Math.round(waitMs / 60000)} min, until ${target.toISOString()}.`);
     await wait(waitMs);
   }
-  await punchIfNeeded(client, action, cfg, wait);
+  await punchIfNeeded(client, action, cfg, wait, notify);
 }
 
 // Run only when started as a script, not when imported (tests, the GitHub Action entry point).

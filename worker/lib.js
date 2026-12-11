@@ -41,7 +41,44 @@ export function workerConfig(env) {
 // The secret email makes the daily times unguessable from the code alone.
 export const daySeed = (now, email) => `${toIST(now).dateStr}|${pickAction(now)}|${email}`;
 
+// Phone notifications through ntfy (https://ntfy.sh): NTFY_TOPIC secret = a long random topic name,
+// or a full https:// URL for a self-hosted server. Unset = no notifications.
+export function ntfyUrl(topic) {
+  const t = String(topic ?? '').trim();
+  if (!t) return null;
+  return /^https:\/\//.test(t) ? t : `https://ntfy.sh/${encodeURIComponent(t)}`;
+}
+
+export function ntfySender(topic, fetchImpl = fetch) {
+  const url = ntfyUrl(topic);
+  if (!url) return null;
+  return async (text, { priority = 'default', tags = 'alarm_clock' } = {}) => {
+    const res = await fetchImpl(url, { method: 'POST', body: text, headers: { Title: 'Qandle', Priority: priority, Tags: tags } });
+    if (!res.ok) throw new Error(`ntfy answered HTTP ${res.status}`);
+  };
+}
+
+// A broken setting (say, a changed password) fails every 5-minute run. Alert when a punch itself
+// failed, and otherwise only on a few runs: first and last clock-in run, first clock-out check, and
+// each hour on the hour. That's at most 9 alerts a day instead of 76.
+const ALERT_RUNS_UTC = new Set(['03:20', '03:35', '11:30']);
+export function shouldAlert(now, err) {
+  if (err?.punchAttempt) return true;
+  const hh = String(now.getUTCHours()).padStart(2, '0');
+  const mm = now.getUTCMinutes();
+  return mm === 0 || ALERT_RUNS_UTC.has(`${hh}:${String(mm).padStart(2, '0')}`);
+}
+
 export async function scheduledRun(env, now, deps = {}) {
-  const cfg = workerConfig(env);
-  await main(cfg, { now, rand: seededRand(daySeed(now, cfg.email)), ...deps });
+  const notify = deps.notify ?? ntfySender(env.NTFY_TOPIC, deps.fetchImpl);
+  try {
+    const cfg = workerConfig(env);
+    await main(cfg, { now, rand: seededRand(daySeed(now, cfg.email)), ...deps, notify });
+  } catch (err) {
+    if (notify && shouldAlert(now, err)) {
+      await notify(`Qandle punch failed: ${err.message}`, { priority: 'high', tags: 'warning' })
+        .catch((e) => console.log(`warning: notification failed: ${e.message}`));
+    }
+    throw err;
+  }
 }
