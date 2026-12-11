@@ -8,6 +8,7 @@
 # It is never put on a command line (curl reads the address from stdin) or written to disk.
 set -euo pipefail
 cd "$(dirname "$0")"
+[[ -x .node/bin/node ]] && export PATH="$PWD/.node/bin:$PATH"   # private Node from install.sh
 
 WRANGLER=(npx --yes wrangler@4)
 export WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true
@@ -44,15 +45,18 @@ ME=$(tg getMe)
 [[ $(json 'd.ok' <<<"$ME") == true ]] || fail "Telegram didn't accept that token."
 BOT=$(json 'd.result.username' <<<"$ME")
 
+echo
+echo "3. Open https://t.me/$BOT in Telegram and tap Start (or send it any message)."
+printf '   Waiting for your message'
 CHAT=""
-for attempt in 1 2 3; do
-  echo
-  read -r -p "3. Open https://t.me/$BOT in Telegram, tap Start (or send any message), then press Enter here..." _
-  CHAT=$(tg getUpdates | json '(d.result||[]).map(u=>(u.message||u.my_chat_member||{}).chat).filter(c=>c&&c.type==="private").map(c=>c.id).pop()')
+for _ in $(seq 1 60); do # up to 2 minutes
+  CHAT=$(tg getUpdates | json '(d.result||[]).map(u=>(u.message||u.my_chat_member||{}).chat).filter(c=>c&&c.type==="private").map(c=>c.id).pop()' 2>/dev/null) || CHAT="" # a network blip just means try again
   [[ -n $CHAT ]] && break
-  echo "No message from you yet. Make sure you messaged @$BOT itself."
+  printf '.'
+  sleep 2
 done
-[[ -n $CHAT ]] || fail "Couldn't find your chat with @$BOT. Send it a message and run this again."
+echo
+[[ -n $CHAT ]] || fail "No message from you reached @$BOT. Open https://t.me/$BOT, tap Start, and run this again."
 
 say "Saving the token and your chat ID as encrypted Worker secrets"
 printf '%s' "$TOKEN" | "${WRANGLER[@]}" secret put TELEGRAM_BOT_TOKEN >/dev/null

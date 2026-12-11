@@ -6,3 +6,4 @@ shortcut/Qandle.unsigned.shortcut
 wrangler.toml
 .wrangler/
 .dev.vars
+.node/

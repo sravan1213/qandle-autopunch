@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Everyday commands for qandle-autopunch. Each change updates wrangler.toml and redeploys the Worker.
+#
+#   qandle status                  settings, and which notifications are on
+#   qandle logs                    watch runs live (Ctrl+C to stop)
+#   qandle off 2026-12-24 [...]    take days off      qandle on 2026-12-24   undo
+#   qandle pause | resume          stop / restart all punching
+#   qandle test | live             test mode (never punches) / real punching
+#   qandle telegram                set up Telegram notifications
+#   qandle setup                   change your Qandle details (re-runs the setup)
+#   qandle update                  install the latest release, keeping your settings
+#   qandle uninstall               remove the Worker from Cloudflare
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$DIR"
+[[ -x .node/bin/node ]] && export PATH="$DIR/.node/bin:$PATH" # private Node from install.sh
+export WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true
+read -r -a WRANGLER <<<"${QANDLE_WRANGLER:-npx --yes wrangler@4}" # QANDLE_WRANGLER: tests only
+
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+need_setup() { [[ -f wrangler.toml ]] || fail "Not set up yet. Run: $DIR/setup-cloudflare.sh"; }
+get_var() { sed -nE "s/^$1 = \"([^\"]*)\".*/\1/p" wrangler.toml | head -1; }
+set_var() {
+  NAME="$1" VALUE="$2" node -e '
+    const fs = require("fs"); const f = "wrangler.toml"; const { NAME, VALUE } = process.env;
+    const s = fs.readFileSync(f, "utf8"); const re = new RegExp(`^${NAME} = "[^"]*"`, "m");
+    if (!re.test(s)) throw new Error(`${NAME} not found in ${f}`);
+    fs.writeFileSync(f, s.replace(re, `${NAME} = ${JSON.stringify(VALUE)}`));'
+}
+deploy() { "${WRANGLER[@]}" deploy >/dev/null || fail "Deploy failed. Run: cd $DIR && npx wrangler deploy"; echo "Done: $1"; }
+today() { TZ=Asia/Kolkata date +%F; }
+dates_ok() { for d in "$@"; do [[ $d =~ ^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || fail "Use dates like 2026-12-24, not \"$d\"."; done; }
+# SKIP_DATES as one date per line, past dates dropped, sorted, unique.
+skip_list() { get_var SKIP_DATES | tr ', ' '\n\n' | awk -v t="$(today)" 'NF && $0 >= t' | sort -u; }
+join_dates() { paste -sd, - | sed 's/,/, /g'; }
+
+cmd=${1:-help}
+[[ $# -gt 0 ]] && shift
+case $cmd in
+  status)
+    need_setup
+    mode="LIVE (punching)"; [[ $(get_var DRY_RUN) == true ]] && mode="TEST MODE (never punches)"
+    [[ $(get_var PAUSED) == true ]] && mode="PAUSED"
+    echo "Mode:        $mode"
+    echo "Clock-in:    $([[ $(get_var AUTO_IN) == false ]] && echo "off (you clock in)" || echo "random moment in $(get_var IN_WINDOW) IST, weekdays")"
+    echo "Clock-out:   $([[ $(get_var AUTO_OUT) == false ]] && echo "off" || echo "$(get_var OUT_AFTER) after clock-in, +0-$(get_var OUT_RANDOM_MIN) min")"
+    days=$(skip_list | join_dates)
+    echo "Days off:    ${days:-none} (holidays and approved leave are automatic)"
+    secrets=$("${WRANGLER[@]}" secret list 2>/dev/null || true)
+    notes=()
+    grep -q TELEGRAM_CHAT_ID <<<"$secrets" && notes+=(Telegram)
+    grep -q NTFY_TOPIC <<<"$secrets" && notes+=(ntfy)
+    echo "Notify:      ${notes[*]:-none (qandle telegram to set up)}"
+    ;;
+  logs) need_setup; echo "Watching runs (weekdays 08:50-09:05 and 17:00-22:55 IST). Ctrl+C to stop."; exec "${WRANGLER[@]}" tail ;;
+  off | on)
+    need_setup
+    [[ $# -gt 0 ]] || fail "Give one or more dates, e.g.  qandle $cmd 2026-12-24 2026-12-31"
+    dates_ok "$@"
+    if [[ $cmd == off ]]; then
+      new=$({ skip_list; printf '%s\n' "$@"; } | awk -v t="$(today)" '$0 >= t' | sort -u | paste -sd, -)
+    else
+      new=$(skip_list | grep -vxF -f <(printf '%s\n' "$@") | paste -sd, - || true)
+    fi
+    set_var SKIP_DATES "$new"
+    shown=$(tr ',' '\n' <<<"$new" | awk NF | join_dates)
+    deploy "days off: ${shown:-none}"
+    ;;
+  pause) need_setup; set_var PAUSED true; deploy "paused. Nothing punches until: qandle resume" ;;
+  resume) need_setup; set_var PAUSED false; deploy "resumed." ;;
+  test) need_setup; set_var DRY_RUN true; deploy "test mode. Runs log what they'd do and never punch." ;;
+  live) need_setup; set_var DRY_RUN false; deploy "live. It punches for real." ;;
+  telegram) exec ./setup-telegram.sh ;;
+  setup) exec ./setup-cloudflare.sh ;;
+  update)
+    tag=$(curl -fsSL https://api.github.com/repos/sravan1213/qandle-autopunch/releases/latest | sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p')
+    [[ -n $tag ]] || fail "Couldn't find the latest release."
+    echo "Latest release: $tag (notes: https://github.com/sravan1213/qandle-autopunch/releases/tag/$tag)"
+    curl -fsSL "https://raw.githubusercontent.com/sravan1213/qandle-autopunch/$tag/install.sh" | QANDLE_DIR="$DIR" bash
+    ;;
+  uninstall)
+    need_setup
+    read -r -p "Remove the qandle-autopunch Worker (and its stored secrets) from Cloudflare? [y/N]: " r
+    [[ $r =~ ^[Yy] ]] || { echo "Nothing removed."; exit 0; }
+    "${WRANGLER[@]}" delete
+    echo "Removed from Cloudflare. You can delete $DIR and the 'alias qandle' line in your shell config."
+    ;;
+  help | -h | --help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) fail "Unknown command \"$cmd\". Try: qandle help" ;;
+esac

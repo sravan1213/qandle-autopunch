@@ -14,6 +14,7 @@
 # (`wrangler secret put`). It is not written to disk or put on a command line.
 set -euo pipefail
 cd "$(dirname "$0")"
+[[ -x .node/bin/node ]] && export PATH="$PWD/.node/bin:$PATH"   # private Node from install.sh
 
 WRANGLER=(npx --yes wrangler@4)
 export WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true
@@ -22,6 +23,7 @@ say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 ask()  { local prompt=$1 default=${2:-} reply; read -r -p "$prompt${default:+ [$default]}: " reply; printf '%s' "${reply:-$default}"; }
 yes_no() { local reply; read -r -p "$1 [y/N]: " reply; [[ $reply =~ ^[Yy] ]]; }
+no_yes() { local reply; read -r -p "$1 [Y/n]: " reply; [[ ! $reply =~ ^[Nn] ]]; } # Enter = yes
 rand_id() { node -e 'process.stdout.write(require("crypto").randomBytes(+process.argv[1]).toString("hex"))' "$1"; }
 set_var() { # set_var NAME value  (in wrangler.toml's [vars])
   local name=$1 value=$2
@@ -33,9 +35,9 @@ set_var() { # set_var NAME value  (in wrangler.toml's [vars])
 }
 
 # --- 0. Requirements ------------------------------------------------------------------------
-command -v node >/dev/null || fail "Install Node.js 22.15 or newer (https://nodejs.org), then run this again."
+command -v node >/dev/null || fail "Node.js not found. Use the one-line installer (it fetches Node for you), or install Node.js 22.15+ from https://nodejs.org."
 node -e 'process.exit(require("zlib").createZstdDecompress ? 0 : 1)' 2>/dev/null \
-  || fail "Your Node.js ($(node -v)) is too old for Cloudflare's tools. Install Node 22.15+ or 24 (https://nodejs.org)."
+  || fail "Your Node.js ($(node -v)) is too old for Cloudflare's tools. Use the one-line installer (it fetches Node for you), or install Node 22.15+."
 
 say "qandle-autopunch: Cloudflare setup"
 echo "Check first that automated attendance punching is allowed where you work."
@@ -53,7 +55,7 @@ read -r -s -p "Qandle password (typing is hidden): " PASSWORD; echo
 echo
 echo "Clock-in: a random moment between 08:50 and 09:00 IST on weekdays."
 AUTO_IN=true
-yes_no "Clock in automatically? (No = you clock in yourself; it still clocks you out)" || AUTO_IN=false
+no_yes "Clock in automatically? (No = you clock in yourself; it still clocks you out)" || AUTO_IN=false
 OUT_AFTER=$(ask "Clock out how long after you clock in? (H:MM, plus a random 0-10 min)" "9:10")
 [[ $OUT_AFTER =~ ^[0-9]{1,2}:[0-5][0-9]$ ]] || fail "Use hours:minutes, like 9:10"
 
@@ -139,7 +141,7 @@ fi
 
 # --- 4. Start ----------------------------------------------------------------------------------
 echo
-if yes_no "Start punching for real now? (No = stay in test mode)"; then
+if no_yes "Start punching for real now? (No = stay in test mode)"; then
   set_var DRY_RUN false
   deploy >/dev/null
   echo "Live. It punches on weekdays and skips Qandle holidays, approved leave and SKIP_DATES."
@@ -149,9 +151,8 @@ fi
 
 say "Done"
 cat <<'EOF'
-- Watch runs live:  npx wrangler tail     (or Cloudflare dashboard -> Workers -> qandle-autopunch -> Logs)
-- Days off:         add dates to SKIP_DATES in wrangler.toml, then  npx wrangler deploy
-- Pause:            PAUSED = "true" in wrangler.toml, then  npx wrangler deploy
-- Remove it all:    npx wrangler delete
-Without notifications, nothing tells you when a run fails: check Qandle (or the logs) for the first few days.
+Everyday commands (from the qandle-autopunch folder, or anywhere once the 'qandle' command is added):
+  qandle status            what it will do, days off, notifications
+  qandle off 2026-12-24    take a day off          qandle pause / resume
+  qandle logs              watch runs live         qandle help  (everything else)
 EOF
