@@ -15,32 +15,35 @@ Clocks you in and out of [Qandle](https://www.qandle.com) automatically, on week
 - **Cloudflare account:** a free [Cloudflare](https://dash.cloudflare.com/sign-up) account. The setup script can take you through sign-up.
 
 ## Set up (about 5 minutes)
+Paste this into Terminal (macOS/Linux) and answer the questions:
 
 ```bash
-git clone https://github.com/sravan1213/qandle-autopunch.git
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.2.0/install.sh | bash
 ```
+
+Prefer to read a script before running it? Download it first:
 
 ```bash
-cd qandle-autopunch
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.2.0/install.sh -o install.sh
 ```
 
-Read `setup-cloudflare.sh` before running it, as you should with any script from the internet. Then:
+Read it, then run it:
 
 ```bash
-./setup-cloudflare.sh
+bash install.sh
 ```
 
-The script:
+It downloads release v1.2.0 into `~/qandle-autopunch` (no git needed) and runs [`setup-cloudflare.sh`](setup-cloudflare.sh), which:
 1. **Asks** for your Qandle address (like `https://yourcompany.qandle.com`), email and password (typed hidden), whether to clock in automatically, and how long to stay clocked in.
 2. **Checks your login** from your computer. This is read-only and shows today's state.
 3. **Logs in to Cloudflare** in your browser and deploys the Worker.
 4. **Saves** your address, email and password as encrypted Cloudflare secrets.
 5. **Asks whether to start punching**, or to stay in test mode, where runs only log what they would do.
 
-To change your details later, run the script again.
+To change your details later, run `~/qandle-autopunch/setup-cloudflare.sh`.
 
 ## Everyday use
-Your settings are in `wrangler.toml`, created by the setup script and not tracked by git. After editing it, run:
+Your settings are in `~/qandle-autopunch/wrangler.toml`. After editing it, run this from that folder:
 
 ```bash
 npx wrangler deploy
@@ -70,18 +73,7 @@ npx wrangler deploy
 **How the timing works:** the Worker wakes every 5 minutes, 08:50–09:05 and 17:00–22:55 IST, on weekdays. Each day it picks one random punch time, the same one on every run that day. Only the run within 4 minutes of that time punches. The others log "not yet", and a later run never punches twice because it reads Qandle first. Clock-ins up to about 13:30 are covered.
 
 ## Updating
-
-```bash
-git pull
-```
-
-Read what changed, especially in `src/` and `worker/`: this code receives your password. Then:
-
-```bash
-npx wrangler deploy
-```
-
-Your `wrangler.toml` and secrets are kept.
+Run the install command again with the new version number from the [releases page](https://github.com/sravan1213/qandle-autopunch/releases). Read the release notes first: this code receives your password. It keeps your `wrangler.toml` and secrets, and redeploys.
 
 ## Security
 - **Encrypted secrets:** your Qandle address, email and password are Cloudflare Worker secrets. They're encrypted, and nobody can read them back, you included.
