@@ -77,9 +77,10 @@ async function punchIfNeeded(client, action, { dryRun }, wait = sleep) {
 const VERIFY_LOOKS = 5;
 const VERIFY_DELAY_MS = 3000;
 
-// A missing file means no extra skip dates; a bad line is an error.
-async function loadSkipDates(file) {
-  const text = await readFile(file, 'utf8').catch(() => '');
+// SKIP_DATES (text) wins over the file; a missing file means no extra skip dates; a bad line is an error.
+async function loadSkipDates(cfg) {
+  if (cfg.skipDatesText != null) return parseSkipDates(cfg.skipDatesText);
+  const text = await readFile(cfg.skipDatesFile, 'utf8').catch(() => '');
   return parseSkipDates(text);
 }
 
@@ -96,6 +97,7 @@ async function clockOutAfterHours(client, cfg, now, { wait = sleep, rand = Math.
   const clockIn = clockInOf(status, now);
   const plan = afterHoursPlan({
     now, clockInTime: clockIn, afterMs: cfg.outAfterMs, randomMs: Math.floor(rand() * cfg.outRandomMin * 60000),
+    ...(cfg.lookaheadMs != null && { lookaheadMs: cfg.lookaheadMs }),
   });
   if (!plan.act) {
     return report(`Clock-out (${afterText(cfg)}): not yet. Clocked in ${istClock(clockIn)}, due about ${istClock(plan.due)}.`);
@@ -116,7 +118,7 @@ export async function main(cfg, deps = {}) {
     // A typo in skip-dates.txt shouldn't hide today's state; report it instead.
     let skipDates = new Set();
     try {
-      skipDates = await loadSkipDates(cfg.skipDatesFile);
+      skipDates = await loadSkipDates(cfg);
     } catch (err) {
       await report(`warning: ${err.message}; scheduled runs will fail until it's fixed.`);
     }
@@ -154,7 +156,7 @@ export async function main(cfg, deps = {}) {
   if (cfg.fromCron && cfg.autoOff[action]) {
     return report(`Clock-${action} skipped ${today}: cron clock-${action} is off (AUTO_${action.toUpperCase()}=false).`);
   }
-  const skipDates = await loadSkipDates(cfg.skipDatesFile);
+  const skipDates = await loadSkipDates(cfg);
   const localReason = skipReason({ now, action, paused: cfg.paused, skipDates });
   if (localReason) return report(`Clock-${action} skipped ${today}: ${localReason}.`);
 
@@ -162,6 +164,10 @@ export async function main(cfg, deps = {}) {
   // The window check catches crons firing at the wrong time; clock-out after hours has no window.
   const timing = afterHours ? null : runTiming(now, action, rand, cfg.windows);
   if (timing?.error) throw new Error(timing.error);
+  // Frequent triggers (the Cloudflare Worker, every 5 min): only the run close to the target acts.
+  if (timing && cfg.lookaheadMs != null && timing.target.getTime() - now.getTime() > cfg.lookaheadMs) {
+    return report(`Clock-${action}: not yet, due about ${istClock(timing.target)}.`);
+  }
 
   await client.login(cfg.email, cfg.password);
   const reason = skipReason({ now, action, skipDates, ...(await calendar(client)) });

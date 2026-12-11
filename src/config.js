@@ -13,12 +13,18 @@
 //                     OUT_WINDOW. Needs clock-out crons every 20 min over the evening.
 //   OUT_RANDOM_MIN    with OUT_AFTER: add 0..this many random minutes (default 10)
 //   GITHUB_EVENT_NAME 'schedule' marks a cron run (set by GitHub)
+//   SCHEDULED=true marks a run started by an external scheduler (counts as a cron run)
+//   SKIP_DATES        skip dates as text (newline or comma separated), instead of SKIP_DATES_FILE
+//   LOOKAHEAD_MIN     for frequent triggers: act only when the punch is due within this many minutes
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseWindows, parseDuration, parseMinutes } from './schedule.js';
 
-export const DEFAULT_SKIP_DATES_FILE = fileURLToPath(new URL('../skip-dates.txt', import.meta.url));
+// Guarded: bundled runtimes (the Cloudflare Worker) may have no file URL here; they use SKIP_DATES.
+export const DEFAULT_SKIP_DATES_FILE = (() => {
+  try { return fileURLToPath(new URL('../skip-dates.txt', import.meta.url)); } catch { return 'skip-dates.txt'; }
+})();
 export const ACTIONS = ['auto', 'in', 'out', 'status'];
 
 export const truthy = (v) => /^(1|true|yes)$/i.test(String(v ?? '').trim());
@@ -51,7 +57,8 @@ export function envFromActionInputs(env = process.env) {
 }
 
 export function readConfig({ argv = process.argv.slice(2), env = process.env, cwd = process.cwd() } = {}) {
-  const { values } = parseArgs({
+  // No arguments: skip parseArgs, which the Cloudflare Worker runtime doesn't implement.
+  const { values } = argv.length === 0 ? { values: {} } : parseArgs({
     args: argv,
     options: {
       action: { type: 'string' },
@@ -74,12 +81,14 @@ export function readConfig({ argv = process.argv.slice(2), env = process.env, cw
     noWait: values['no-wait'] || truthy(env.NO_WAIT),
     paused: truthy(env.PAUSED),
     // Only cron runs obey AUTO_IN / AUTO_OUT; a Shortcut's `auto` run is you asking for the punch.
-    fromCron: env.GITHUB_EVENT_NAME === 'schedule',
+    fromCron: env.GITHUB_EVENT_NAME === 'schedule' || truthy(env.SCHEDULED),
     autoOff: { in: falsy(env.AUTO_IN), out: falsy(env.AUTO_OUT) },
     windows: parseWindows({ in: env.IN_WINDOW, out: env.OUT_WINDOW }),
     skipDatesFile: skipFile ? resolve(cwd, skipFile) : DEFAULT_SKIP_DATES_FILE,
     outAfterMs: parseDuration(env.OUT_AFTER, 'OUT_AFTER'),
     outRandomMin: parseMinutes(env.OUT_RANDOM_MIN, 'OUT_RANDOM_MIN', 10),
+    skipDatesText: env.SKIP_DATES?.trim() ? env.SKIP_DATES.replace(/,/g, '\n') : null,
+    lookaheadMs: (() => { const m = parseMinutes(env.LOOKAHEAD_MIN, 'LOOKAHEAD_MIN', null); return m == null ? null : m * 60000; })(),
     baseUrl: env.QANDLE_BASE_URL,
     email: env.QANDLE_EMAIL,
     password: env.QANDLE_PASSWORD,

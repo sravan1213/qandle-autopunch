@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# One-time setup: runs qandle-autopunch on a free Cloudflare Worker that clocks you in and out
+# on a schedule. Re-run it any time to change your details.
+#
+#   ./setup-cloudflare.sh
+#
+# What it does:
+#   1. checks Node.js, then asks for your Qandle address, email, password (hidden) and preferences
+#   2. checks that login works, from this computer, read-only
+#   3. logs in to Cloudflare (browser), deploys the Worker, stores your details as encrypted secrets
+#   4. starts in test mode unless you say otherwise
+#
+# Your password is held only in this script's memory and piped to Cloudflare's secret store
+# (`wrangler secret put`). It is not written to disk or put on a command line.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+WRANGLER=(npx --yes wrangler@4)
+export WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true
+
+say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
+fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
+ask()  { local prompt=$1 default=${2:-} reply; read -r -p "$prompt${default:+ [$default]}: " reply; printf '%s' "${reply:-$default}"; }
+yes_no() { local reply; read -r -p "$1 [y/N]: " reply; [[ $reply =~ ^[Yy] ]]; }
+set_var() { # set_var NAME value  (in wrangler.toml's [vars])
+  local name=$1 value=$2
+  NAME="$name" VALUE="$value" node -e '
+    const fs = require("fs"); const f = "wrangler.toml"; const { NAME, VALUE } = process.env;
+    const s = fs.readFileSync(f, "utf8"); const re = new RegExp(`^${NAME} = "[^"]*"`, "m");
+    if (!re.test(s)) throw new Error(`${NAME} not found in ${f}`);
+    fs.writeFileSync(f, s.replace(re, `${NAME} = ${JSON.stringify(VALUE)}`));'
+}
+
+# --- 0. Requirements ------------------------------------------------------------------------
+command -v node >/dev/null || fail "Install Node.js 22.15 or newer (https://nodejs.org), then run this again."
+node -e 'process.exit(require("zlib").createZstdDecompress ? 0 : 1)' 2>/dev/null \
+  || fail "Your Node.js ($(node -v)) is too old for Cloudflare's tools. Install Node 22.15+ or 24 (https://nodejs.org)."
+
+say "qandle-autopunch: Cloudflare setup"
+echo "Check first that automated attendance punching is allowed where you work."
+echo "Your Qandle login must be email + password (no OTP or single sign-on)."
+
+# --- 1. Your details --------------------------------------------------------------------------
+URL=$(ask "Your Qandle address, e.g. https://yourcompany.qandle.com")
+URL=${URL%/}
+[[ $URL =~ ^https://[A-Za-z0-9.-]+$ ]] || fail "The address should look like https://yourcompany.qandle.com"
+EMAIL=$(ask "Qandle login email")
+[[ -n $EMAIL ]] || fail "Email is required."
+read -r -s -p "Qandle password (typing is hidden): " PASSWORD; echo
+[[ -n $PASSWORD ]] || fail "Password is required."
+
+echo
+echo "Clock-in: a random moment between 08:50 and 09:00 IST on weekdays."
+AUTO_IN=true
+yes_no "Clock in automatically? (No = you clock in yourself; it still clocks you out)" || AUTO_IN=false
+OUT_AFTER=$(ask "Clock out how long after you clock in? (H:MM, plus a random 0-10 min)" "9:10")
+[[ $OUT_AFTER =~ ^[0-9]{1,2}:[0-5][0-9]$ ]] || fail "Use hours:minutes, like 9:10"
+
+# --- 2. Check the login (read-only) -----------------------------------------------------------
+say "Checking your Qandle login (read-only, nothing is punched)"
+QANDLE_BASE_URL=$URL QANDLE_EMAIL=$EMAIL QANDLE_PASSWORD=$PASSWORD OUT_AFTER=$OUT_AFTER AUTO_IN=$AUTO_IN \
+  node src/punch.js --action status \
+  || fail "That didn't work. Check the address, email and password, then run this again."
+
+# --- 3. Cloudflare -----------------------------------------------------------------------------
+[[ -f wrangler.toml ]] || cp wrangler.example.toml wrangler.toml
+set_var DRY_RUN true
+set_var AUTO_IN "$AUTO_IN"
+set_var OUT_AFTER "$OUT_AFTER"
+
+say "Logging in to Cloudflare (a browser window opens; create a free account if you need one)"
+if ! "${WRANGLER[@]}" whoami 2>/dev/null | grep -q "You are logged in"; then
+  "${WRANGLER[@]}" login
+fi
+
+deploy() { # prints wrangler's output; creates the account's workers.dev subdomain if it's missing
+  local out
+  out=$("${WRANGLER[@]}" deploy 2>&1) || true
+  if grep -q "10063" <<<"$out"; then
+    # A new Cloudflare account needs a workers.dev subdomain before cron schedules can be added.
+    # The Worker itself gets no public URL (workers_dev = false).
+    local account token name
+    account=$(grep -oE '/accounts/[0-9a-f]{32}/' <<<"$out" | head -1 | cut -d/ -f3)
+    token=$("${WRANGLER[@]}" auth token 2>/dev/null | grep -E '^[A-Za-z0-9._-]{20,}$' | tail -1)
+    name="qandle-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 6)"
+    echo "Creating your account's workers.dev subdomain ($name), which Cloudflare requires for schedules."
+    curl -fsS -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" \
+      -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+      --data "{\"subdomain\":\"$name\"}" >/dev/null \
+      || fail "Couldn't create it. Open the Workers page once at https://dash.cloudflare.com, then run this again."
+    out=$("${WRANGLER[@]}" deploy 2>&1) || true
+  fi
+  grep -qE "schedule: " <<<"$out" || { echo "$out"; fail "Deploy failed (output above)."; }
+  grep -E "schedule: " <<<"$out"
+}
+
+say "Deploying the Worker (test mode)"
+deploy
+
+say "Saving your details as encrypted Cloudflare secrets"
+printf '%s' "$URL"      | "${WRANGLER[@]}" secret put QANDLE_BASE_URL >/dev/null
+printf '%s' "$EMAIL"    | "${WRANGLER[@]}" secret put QANDLE_EMAIL >/dev/null
+printf '%s' "$PASSWORD" | "${WRANGLER[@]}" secret put QANDLE_PASSWORD >/dev/null
+unset PASSWORD
+echo "Saved. Nobody can read secrets back, you included; re-run this script to change them."
+
+# --- 4. Start ----------------------------------------------------------------------------------
+echo
+if yes_no "Start punching for real now? (No = stay in test mode)"; then
+  set_var DRY_RUN false
+  deploy >/dev/null
+  echo "Live. It punches on weekdays and skips Qandle holidays, approved leave and SKIP_DATES."
+else
+  echo "Test mode: runs log what they would do. To go live: set DRY_RUN = \"false\" in wrangler.toml, then npx wrangler deploy"
+fi
+
+say "Done"
+cat <<'EOF'
+- Watch runs live:  npx wrangler tail     (or Cloudflare dashboard -> Workers -> qandle-autopunch -> Logs)
+- Days off:         add dates to SKIP_DATES in wrangler.toml, then  npx wrangler deploy
+- Pause:            PAUSED = "true" in wrangler.toml, then  npx wrangler deploy
+- Remove it all:    npx wrangler delete
+Cloudflare doesn't email you when a run fails: check Qandle (or the logs) for the first few days.
+EOF

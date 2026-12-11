@@ -46,6 +46,8 @@ test('readConfig: switches', () => {
   assert.equal(c.dryRun, true);
   assert.equal(c.paused, true);
   assert.equal(c.fromCron, true);
+  assert.equal(cfgFrom({ SCHEDULED: 'true' }).fromCron, true);
+  assert.equal(cfgFrom({ SCHEDULED: 'false' }).fromCron, false);
   assert.deepEqual(c.autoOff, { in: true, out: false });
   assert.equal(cfgFrom({}, ['--dry-run']).dryRun, true);
 });

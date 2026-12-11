@@ -1,0 +1,34 @@
+# Cloudflare Worker settings. setup-cloudflare.sh copies this to wrangler.toml (not tracked by git),
+# so `git pull` never overwrites your settings. After editing wrangler.toml: npx wrangler deploy
+#
+# Your Qandle address, email and password are Worker secrets, not here:
+#   npx wrangler secret put QANDLE_BASE_URL | QANDLE_EMAIL | QANDLE_PASSWORD
+name = "qandle-autopunch"
+main = "worker/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false   # no public URL: it only runs on the schedule below
+
+[triggers]
+# UTC. IST = UTC+5:30 all year. Weekdays only. The free plan allows 5 cron triggers; this uses 4.
+# These cover the default clock-in window (08:50-09:00 IST) and clock-out checks 17:00-22:55 IST.
+# If you change IN_WINDOW, move the first line to cover it (every 5 min, from its start to +15 min).
+crons = [
+  "20-35/5 3 * * 1-5",    # 08:50-09:05 IST  clock-in
+  "30-55/5 11 * * 1-5",   # 17:00-17:25 IST  clock-out checks
+  "*/5 12-16 * * 1-5",    # 17:30-22:25 IST
+  "0-25/5 17 * * 1-5",    # 22:30-22:55 IST
+]
+
+[vars]
+DRY_RUN = "true"        # "true" = test mode: does everything except the punch
+PAUSED = "false"        # "true" = skip every day
+AUTO_IN = "true"        # "false" = never clock in (you do it); still clocks out
+AUTO_OUT = "true"       # "false" = never clock out
+IN_WINDOW = "08:50-09:00"   # clock-in at a random moment in this IST window
+OUT_AFTER = "9:10"      # clock out this long after your actual clock-in...
+OUT_RANDOM_MIN = "10"   # ...plus 0 to this many random minutes
+SKIP_DATES = ""         # days off, e.g. "2026-12-24,2026-12-31" (holidays and approved leave are automatic)
+
+[observability]
+enabled = true          # run logs in the Cloudflare dashboard (Workers -> qandle-autopunch -> Logs)
