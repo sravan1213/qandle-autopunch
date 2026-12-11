@@ -6,7 +6,7 @@ Clocks you in and out of [Qandle](https://www.qandle.com) automatically, on week
 - **Clock-out:** 9 h 10 min after your actual clock-in, plus a random 0–10 minutes.
 - **Skips:** weekends, Qandle holidays, your approved leave (half days included), and dates you list.
 - **Never double-punches:** Qandle's punch button flips your state, so every run reads your state first and punches only when that moves you the right way.
-- **Free:** it uses 4 of the 5 schedules Cloudflare's free plan allows, and about 200 short runs a day against a limit of 100,000.
+- **Free:** it uses 4 of the 5 schedules Cloudflare's free plan allows, and 76 short runs a day against a limit of 100,000.
 
 ## Before you start
 - **Policy:** check that automated attendance punching is allowed where you work. Every punch is recorded under your name.
@@ -18,13 +18,13 @@ Clocks you in and out of [Qandle](https://www.qandle.com) automatically, on week
 Paste this into Terminal (macOS/Linux) and answer the questions:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.2.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.2.1/install.sh | bash
 ```
 
 Prefer to read a script before running it? Download it first:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.2.0/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.2.1/install.sh -o install.sh
 ```
 
 Read it, then run it:
@@ -33,7 +33,7 @@ Read it, then run it:
 bash install.sh
 ```
 
-It downloads release v1.2.0 into `~/qandle-autopunch` (no git needed) and runs [`setup-cloudflare.sh`](setup-cloudflare.sh), which:
+It downloads release v1.2.1 into `~/qandle-autopunch` (no git needed) and runs [`setup-cloudflare.sh`](setup-cloudflare.sh), which:
 1. **Asks** for your Qandle address (like `https://yourcompany.qandle.com`), email and password (typed hidden), whether to clock in automatically, and how long to stay clocked in.
 2. **Checks your login** from your computer. This is read-only and shows today's state.
 3. **Logs in to Cloudflare** in your browser and deploys the Worker.
@@ -87,6 +87,7 @@ Run the install command again with the new version number from the [releases pag
 | `TypeError: Cannot read properties of undefined (reading 'bind')` from wrangler | Your Node.js is too old. Install 22.15+ or 24. |
 | "You need a workers.dev subdomain" | The setup script creates one. Or open the Workers page once in the Cloudflare dashboard, then deploy again. |
 | No punch happened | Run `npx wrangler tail` around the punch time, and check `DRY_RUN`, `PAUSED` and `SKIP_DATES`. |
+| "More than one account available" | Your login can see several Cloudflare accounts. Pick one: run `export CLOUDFLARE_ACCOUNT_ID=<id>` (the id is in the dashboard URL), then run the setup again. |
 | Login check fails | Check the address (`https://<company>.qandle.com`, no slash at the end), email and password. Re-run the setup. |
 
 Cloudflare doesn't email you when a run fails, so check Qandle for the first few days.
