@@ -20,7 +20,7 @@ Check first that automated attendance punching is allowed where you work. Every 
 Paste this into Terminal and answer the questions:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.1/install.sh | bash
 ```
 
 The [setup guide](docs/setup-guide.md) shows every question and what to expect. In short, it:
@@ -34,7 +34,7 @@ The [setup guide](docs/setup-guide.md) shows every question and what to expect. 
 Prefer to read the installer first? Download it, read it, then run `bash install.sh`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.0/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.1/install.sh -o install.sh
 ```
 
 ## Everyday use

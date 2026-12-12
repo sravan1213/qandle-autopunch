@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs or updates qandle-autopunch, then sets it up on a free Cloudflare Worker.
 #
-#   curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.0/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.1/install.sh | bash
 #
 # 1. Downloads release VERSION (below) into ~/qandle-autopunch (or $QANDLE_DIR). No git needed.
 # 2. If this computer has no Node.js 22.15+, downloads a private copy of Node 24 from nodejs.org into
@@ -14,7 +14,7 @@ set -euo pipefail
 # Everything runs inside main, called on the last line: piped into bash (`curl ... | bash`), the whole
 # script is read before anything runs, so no command can swallow the rest of it from stdin.
 main() {
-  VERSION="v1.5.0"
+  VERSION="v1.5.1"
   REPO="sravan1213/qandle-autopunch"
   DIR="${QANDLE_DIR:-$HOME/qandle-autopunch}"
 
@@ -29,6 +29,7 @@ main() {
 
   if [ -f wrangler.toml ]; then
     echo "Found your settings (wrangler.toml)."
+    fix_weekdays
     if interactive ask_yes "Update the code and redeploy with your current settings and secrets?"; then
       WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true npx --yes wrangler@4 deploy </dev/null >/dev/null
       echo "Updated to $VERSION."
@@ -46,6 +47,11 @@ fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 # Piped into bash, this script's stdin is the download, so questions are read from the terminal.
 interactive() { if [ ! -t 0 ] && { : </dev/tty; } 2>/dev/null; then "$@" </dev/tty; else "$@"; fi; }
 ask_yes() { local r=""; read -r -p "$1 [Y/n]: " r; [[ ! $r =~ ^[Nn] ]]; }
+
+# Before v1.5.1 the crons said "1-5", which Cloudflare reads as Sunday-Thursday (1 = Sunday).
+fix_weekdays() { [[ -f wrangler.toml ]] && node -e '
+  const fs = require("fs"), s = fs.readFileSync("wrangler.toml", "utf8"), t = s.replace(/( \* \* )1-5"/g, "$1MON-FRI\"");
+  if (t !== s) { fs.writeFileSync("wrangler.toml", t); console.log("Fixed the schedule to run Monday-Friday (it ran Sunday-Thursday before)."); }'; return 0; }
 
 # Node.js 22.15+ (with zstd) is what Cloudflare's wrangler needs. Use the system one if it's new enough,
 # else a private copy in $DIR/.node, downloading it once.

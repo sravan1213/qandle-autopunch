@@ -10,14 +10,15 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = false   # no public URL: it only runs on the schedule below
 
 [triggers]
-# UTC. IST = UTC+5:30 all year. Weekdays only. The free plan allows 5 cron triggers; this uses 4.
+# UTC. IST = UTC+5:30 all year. Weekdays only: use MON-FRI, because Cloudflare counts weekdays from
+# 1 = Sunday, so "1-5" would mean Sunday-Thursday. The free plan allows 5 cron triggers; this uses 4.
 # These cover the default clock-in window (08:50-09:00 IST) and clock-out checks 17:00-22:55 IST.
 # If you change IN_WINDOW, move the first line to cover it (every 5 min, from its start to +15 min).
 crons = [
-  "20-35/5 3 * * 1-5",    # 08:50-09:05 IST  clock-in
-  "30-55/5 11 * * 1-5",   # 17:00-17:25 IST  clock-out checks
-  "*/5 12-16 * * 1-5",    # 17:30-22:25 IST
-  "0-25/5 17 * * 1-5",    # 22:30-22:55 IST
+  "20-35/5 3 * * MON-FRI",  # 08:50-09:05 IST  clock-in
+  "30-55/5 11 * * MON-FRI", # 17:00-17:25 IST  clock-out checks
+  "*/5 12-16 * * MON-FRI",  # 17:30-22:25 IST
+  "0-25/5 17 * * MON-FRI",  # 22:30-22:55 IST
 ]
 
 [vars]

@@ -11,7 +11,7 @@ Every step of the one-line install, with the questions you'll see and what to an
 Open **Terminal** (on a Mac: Spotlight, then type "Terminal") and paste:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.1/install.sh | bash
 ```
 
 It downloads qandle-autopunch into `~/qandle-autopunch`.
