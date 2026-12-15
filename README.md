@@ -109,7 +109,7 @@ It shows the release-notes link, downloads the latest release, keeps your settin
 | `TypeError … reading 'bind'` from wrangler | Your system Node.js is too old. Re-run the install command; it fetches a working copy. |
 
 ## Other ways to run it
-- **GitHub Actions:** [`action.yml`](action.yml) and the [starter template](https://github.com/sravan1213/qandle-autopunch-starter). **On a free GitHub account, scheduled workflows didn't fire in a private repo**, and a public repo would expose your punch times in its logs. Use Cloudflare unless you know your account's schedules run.
+- **GitHub Actions:** [`action.yml`](action.yml) runs the same code from a workflow. **On a free GitHub account, scheduled workflows didn't fire in a private repo**, and a public repo would expose your punch times in its logs. Use Cloudflare unless you know your account's schedules run.
 - **Apple Shortcut:** [`shortcut/`](shortcut/) punches straight from an iPhone or Mac, with no server.
 - **From your computer:** `cp .env.example .env`, fill it in, then `npm run status`.
 
