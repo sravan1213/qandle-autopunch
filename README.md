@@ -20,7 +20,7 @@ Check first that automated attendance punching is allowed where you work. Every 
 Paste this into Terminal and answer the questions:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.1/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.2/install.sh | bash
 ```
 
 The [setup guide](docs/setup-guide.md) shows every question and what to expect. In short, it:
@@ -34,7 +34,7 @@ The [setup guide](docs/setup-guide.md) shows every question and what to expect. 
 Prefer to read the installer first? Download it, read it, then run `bash install.sh`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.1/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/sravan1213/qandle-autopunch/v1.5.2/install.sh -o install.sh
 ```
 
 ## Everyday use
@@ -82,7 +82,7 @@ Messages contain only punch times and errors, never your password.
 | `OUT_RANDOM_MIN` | `10` | Add a random 0..N minutes to that. |
 | `SKIP_DATES` | empty | Days off, `YYYY-MM-DD`, comma separated (`qandle off` manages it). |
 
-**How the timing works:** the Worker wakes every 5 minutes on weekdays, 08:50–09:05 and 17:00–22:55 IST. Each day it picks one random punch time, the same on every run that day. Only the run within 4 minutes of that time punches; the others log "not yet". A later run never punches twice, because it reads Qandle first. Clock-ins up to about 13:30 get clocked out.
+**How the timing works:** the Worker wakes every 5 minutes on weekdays, 08:50–09:05 and 17:00–22:55 IST. Each day it picks one random punch time, the same on every run that day. Each run covers the 5 minutes until the next one, so every minute of the window is equally likely. Only that run punches; the others log "not yet". A run that finds the time just passed waits 2 minutes, in case the previous run is punching, and then reads Qandle, so you are never punched twice. Clock-ins up to about 13:30 get clocked out.
 
 ## Updating
 

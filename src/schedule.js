@@ -105,6 +105,14 @@ export function parseMinutes(text, name, fallback) {
 // further away it does nothing and leaves it to a later run.
 export const AFTER_HOURS_LOOKAHEAD_MS = 25 * 60 * 1000;
 
+// With frequent runs (lookahead mode), a run whose punch time passed less than this long ago may be
+// racing the previous run, which punches at that time: wait until due + this, then read Qandle again.
+export const OVERDUE_GRACE_MS = 2 * 60 * 1000;
+export function overdueWaitMs(dueMs, nowMs) {
+  const late = nowMs - dueMs;
+  return late >= 0 && late < OVERDUE_GRACE_MS ? OVERDUE_GRACE_MS - late : 0;
+}
+
 export function afterHoursPlan({ now, clockInTime, afterMs, randomMs = 0, lookaheadMs = AFTER_HOURS_LOOKAHEAD_MS }) {
   const due = new Date(clockInTime.getTime() + afterMs + randomMs);
   const waitMs = due.getTime() - now.getTime();

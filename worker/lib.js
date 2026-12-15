@@ -12,7 +12,10 @@ import { readConfig } from '../src/config.js';
 import { main } from '../src/punch.js';
 import { toIST, pickAction } from '../src/schedule.js';
 
-export const LOOKAHEAD_MIN = '4';
+// Runs are 5 minutes apart and each covers the next 5 minutes, so every minute of a window is equally
+// likely. A run that finds the time just passed waits (OVERDUE_GRACE_MS) in case the run before is
+// punching right now, then reads Qandle again: never a double punch.
+export const LOOKAHEAD_MIN = '5';
 
 const SETTINGS = [
   'QANDLE_BASE_URL', 'QANDLE_EMAIL', 'QANDLE_PASSWORD', 'DRY_RUN', 'PAUSED', 'AUTO_IN', 'AUTO_OUT',

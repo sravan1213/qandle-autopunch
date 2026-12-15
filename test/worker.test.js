@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { seededRand, workerConfig, scheduledRun, daySeed, ntfyUrl, ntfySender, shouldAlert, telegramSender, notifier } from '../worker/lib.js';
-import { istInstant } from '../src/schedule.js';
+import { istInstant, overdueWaitMs, OVERDUE_GRACE_MS } from '../src/schedule.js';
 
 const at = (hhmm) => istInstant('2026-12-02', hhmm); // a Wednesday
 const env = { QANDLE_BASE_URL: 'https://x.qandle.com', QANDLE_EMAIL: 'e@x', QANDLE_PASSWORD: 'p', OUT_AFTER: '9:10' };
@@ -26,10 +26,10 @@ test('seededRand: same seed same numbers, different seed different', () => {
   assert.ok(x >= 0 && x < 1);
 });
 
-test('workerConfig: marks runs scheduled, 4-minute lookahead, SKIP_DATES list', () => {
+test('workerConfig: marks runs scheduled, 5-minute lookahead, SKIP_DATES list', () => {
   const cfg = workerConfig({ ...env, SKIP_DATES: '2026-12-24,2026-12-31', NOT_A_SETTING: 'x' });
   assert.equal(cfg.fromCron, true);
-  assert.equal(cfg.lookaheadMs, 4 * 60000);
+  assert.equal(cfg.lookaheadMs, 5 * 60000);
   assert.equal(cfg.skipDatesText, '2026-12-24\n2026-12-31');
 });
 
@@ -184,4 +184,35 @@ test('scheduledRun uses Telegram from env secrets', async () => {
   await scheduledRun({ ...env, TELEGRAM_BOT_TOKEN: '1:a', TELEGRAM_CHAT_ID: '9' }, at('09:05'), { client, wait, fetchImpl });
   assert.equal(posted.length, 1);
   assert.match(JSON.parse(posted[0].body).text, /^Qandle: Clocked in at/);
+});
+
+test('overdueWaitMs: waits only when the time passed less than 2 minutes ago', () => {
+  assert.equal(overdueWaitMs(1000, 500), 0); // not due yet
+  assert.equal(overdueWaitMs(1000, 1000), OVERDUE_GRACE_MS);
+  assert.equal(overdueWaitMs(0, 30000), OVERDUE_GRACE_MS - 30000);
+  assert.equal(overdueWaitMs(0, OVERDUE_GRACE_MS), 0); // long past: the previous run finished
+});
+
+test('every clock-in minute is reachable, and a slow Qandle never causes a double punch', async () => {
+  const minutes = new Set();
+  for (let i = 0; i < 300; i++) {
+    const email = `user${i}@x.com`;
+    // Qandle shows a punch 10 s after it is sent, so the next run may start before it shows.
+    const events = []; let clock = 0, punches = 0, punchedAt;
+    const client = {
+      login: async () => {}, getHolidays: async () => [], getLeaves: async () => [],
+      getStatus: async () => { const c = events.filter((t) => t <= clock).length % 2 === 1; return { clockedIn: c, canClockIn: !c, clockInTime: c ? new Date(events[0] - 10000) : null, workedSeconds: 1, needsShiftDate: false, selfReport: false }; },
+      punch: async () => { punches++; punchedAt ??= clock; events.push(clock + 10000); },
+    };
+    const realNow = Date.now;
+    try {
+      for (const hhmm of ['08:50', '08:55', '09:00', '09:05']) {
+        clock = istInstant('2026-12-02', hhmm).getTime(); Date.now = () => clock;
+        await scheduledRun({ ...env, QANDLE_EMAIL: email }, new Date(clock), { client, wait: async (ms) => { clock += ms; }, notify: null });
+      }
+    } finally { Date.now = realNow; }
+    assert.equal(punches, 1, email);
+    minutes.add(new Date(punchedAt + 19800000).getUTCMinutes());
+  }
+  assert.deepEqual([...minutes].sort((a, b) => a - b), [50, 51, 52, 53, 54, 55, 56, 57, 58, 59]);
 });

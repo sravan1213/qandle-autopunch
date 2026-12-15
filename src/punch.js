@@ -15,6 +15,7 @@ import { createClient } from './qandle.js';
 import { readConfig } from './config.js';
 import {
   toIST, pickAction, runTiming, parseSkipDates, skipReason, punchDecision, afterHoursPlan, formatDuration,
+  overdueWaitMs,
 } from './schedule.js';
 
 const log = (msg) => console.log(`[${new Date().toISOString()}] ${msg}`);
@@ -102,6 +103,17 @@ const windowText = (cfg, action) => `${cfg.windows[action].join('-')} IST`;
 const afterText = (cfg) => `${formatDuration(cfg.outAfterMs)} after clock-in, +0-${cfg.outRandomMin} min`;
 const clockInOf = (status, now) => status.clockInTime ?? new Date(now.getTime() - status.workedSeconds * 1000);
 
+// Frequent runs only: if the punch time passed moments ago, the previous run may be punching right now,
+// so wait a little before reading Qandle (punchIfNeeded reads it). Returns true if it waited.
+async function graceIfOverdue(cfg, due, now, wait) {
+  if (cfg.lookaheadMs == null) return false;
+  const ms = overdueWaitMs(due.getTime(), now.getTime());
+  if (!ms) return false;
+  log(`Due at ${istClock(due)}, just passed; the previous run may be punching. Checking again in ${Math.round(ms / 1000)} s.`);
+  await wait(ms);
+  return true;
+}
+
 // Clock-out OUT_AFTER after the real clock-in (plus random minutes). Runs every 20 minutes; only the
 // run that's within 25 minutes of the moment waits and punches, the rest report and stop.
 async function clockOutAfterHours(client, cfg, now, { wait = sleep, rand = Math.random, notify } = {}) {
@@ -120,6 +132,7 @@ async function clockOutAfterHours(client, cfg, now, { wait = sleep, rand = Math.
     log(`Clocked in ${istClock(clockIn)}; waiting ${Math.round(plan.waitMs / 60000)} min, until ${istClock(plan.due)}.`);
     await wait(plan.waitMs);
   }
+  await graceIfOverdue(cfg, plan.due, now, wait);
   return punchIfNeeded(client, 'out', cfg, wait, notify); // reads Qandle again: you may have clocked out meanwhile
 }
 
@@ -189,6 +202,7 @@ export async function main(cfg, deps = {}) {
   if (afterHours) return clockOutAfterHours(client, cfg, now, { wait, rand, notify });
 
   const { target } = timing;
+  if (await graceIfOverdue(cfg, target, new Date(Date.now()), wait)) return punchIfNeeded(client, action, cfg, wait, notify);
   const waitMs = target.getTime() - Date.now();
   if (cfg.noWait || waitMs <= 0) {
     log(waitMs <= 0 ? 'Punch window has started; not waiting.' : 'Not waiting (--no-wait).');
